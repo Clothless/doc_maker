@@ -135,11 +135,15 @@ void _writeChunk(BytesBuilder out, String type, Uint8List data) {
     ..add(crc.buffer.asUint8List());
 }
 
-ScannedDocument _fakeScannedDocument(Uint8List pngBytes) {
+ScannedDocument _fakeScannedDocument(
+  Uint8List pngBytes, {
+  int width = 4,
+  int height = 6,
+}) {
   return ScannedDocument(
     bytes: pngBytes,
-    width: 4,
-    height: 6,
+    width: width,
+    height: height,
     appliedQuad: NormalizedQuad.fullFrame,
     appliedFilter: ScanFilterType.enhanced,
     documentType: DocumentType.auto,
@@ -321,5 +325,60 @@ void main() {
     await tester.tap(find.text('My PDFs'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hides handle for single page and reorders pages via drag handle',
+      (tester) async {
+    var scanCount = 0;
+
+    await tester.pumpWidget(
+      buildTestApp(
+        onScan: (_, __) async {
+          scanCount++;
+          return scanCount == 1
+              ? _fakeScannedDocument(pngBytes, width: 4, height: 6)
+              : _fakeScannedDocument(pngBytes, width: 8, height: 12);
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Single page: drag handle is hidden.
+    await tester.tap(find.text('Scan First Page'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1 page • Add another page to reorder'), findsOneWidget);
+    expect(find.byIcon(Icons.drag_indicator_rounded), findsNothing);
+
+    // Second page added: drag handles appear.
+    await tester.tap(find.text('Add Page'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('2 pages • Drag handle or hold to reorder'), findsOneWidget);
+    expect(find.byIcon(Icons.drag_indicator_rounded), findsNWidgets(2));
+
+    // Before dragging: 4x6 is above 8x12.
+    expect(
+      tester.getTopLeft(find.textContaining('4 × 6 px')).dy,
+      lessThan(tester.getTopLeft(find.textContaining('8 × 12 px')).dy),
+    );
+
+    // Drag page 1's handle smoothly downward past page 2.
+    final handle1 = find.byIcon(Icons.drag_indicator_rounded).first;
+    final gesture = await tester.startGesture(tester.getCenter(handle1));
+    await tester.pump();
+    for (var step = 0; step < 12; step++) {
+      await gesture.moveBy(const Offset(0, 14));
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    expect(find.text('Moving Page 1 — drop to place'), findsOneWidget);
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    // After dragging: 8x12 is now Page 1 (above 4x6).
+    expect(
+      tester.getTopLeft(find.textContaining('8 × 12 px')).dy,
+      lessThan(tester.getTopLeft(find.textContaining('4 × 6 px')).dy),
+    );
   });
 }

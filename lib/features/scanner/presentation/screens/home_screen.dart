@@ -1,4 +1,8 @@
+import 'dart:ui' show lerpDouble;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:smart_doc_scanner/smart_doc_scanner.dart';
 
@@ -455,7 +459,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
-class _ScanBuilderTab extends StatelessWidget {
+class _ScanBuilderTab extends StatefulWidget {
   const _ScanBuilderTab({
     required this.pages,
     required this.isScanning,
@@ -475,8 +479,61 @@ class _ScanBuilderTab extends StatelessWidget {
   final void Function(ScannedPage page, int pageNumber) onOpenPage;
 
   @override
+  State<_ScanBuilderTab> createState() => _ScanBuilderTabState();
+}
+
+class _ScanBuilderTabState extends State<_ScanBuilderTab> {
+  int? _draggingIndex;
+
+  @override
+  void didUpdateWidget(covariant _ScanBuilderTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_draggingIndex != null && _draggingIndex! >= widget.pages.length) {
+      _draggingIndex = null;
+    }
+  }
+
+  Widget _buildProxyDecorator(
+    Widget child,
+    int index,
+    Animation<double> animation,
+  ) {
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, proxyChild) {
+        final t = Curves.easeOutCubic.transform(animation.value);
+        final scale = lerpDouble(1.0, 1.03, t) ?? 1.0;
+        final elevation = lerpDouble(0.0, 10.0, t) ?? 0.0;
+        return Transform.scale(
+          scale: scale,
+          child: Material(
+            color: Colors.transparent,
+            elevation: elevation,
+            shadowColor: Colors.black38,
+            borderRadius: BorderRadius.circular(16),
+            child: proxyChild,
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final pages = widget.pages;
+    final canReorder = pages.length > 1;
+    final draggingIndex = _draggingIndex;
+
+    final String headerText;
+    if (draggingIndex != null) {
+      headerText = 'Moving Page ${draggingIndex + 1} — drop to place';
+    } else if (pages.length == 1) {
+      headerText = '1 page • Add another page to reorder';
+    } else {
+      headerText = '${pages.length} pages • Drag handle or hold to reorder';
+    }
 
     return Column(
       children: <Widget>[
@@ -485,13 +542,29 @@ class _ScanBuilderTab extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
             child: Row(
               children: <Widget>[
+                if (draggingIndex != null) ...<Widget>[
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 Expanded(
                   child: Text(
-                    '${pages.length} ${pages.length == 1 ? 'page' : 'pages'} • Drag handle to reorder',
+                    headerText,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelLarge?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                      color: draggingIndex != null
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.onSurfaceVariant,
+                      fontWeight: draggingIndex != null
+                          ? FontWeight.w600
+                          : FontWeight.w500,
                     ),
                   ),
                 ),
@@ -501,14 +574,28 @@ class _ScanBuilderTab extends StatelessWidget {
         Expanded(
           child: pages.isEmpty
               ? _EmptyDraftView(
-                  isScanning: isScanning,
-                  onScanPage: onScanPage,
+                  isScanning: widget.isScanning,
+                  onScanPage: widget.onScanPage,
                 )
               : ReorderableListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                   buildDefaultDragHandles: false,
                   itemCount: pages.length,
-                  onReorder: onReorder,
+                  proxyDecorator: _buildProxyDecorator,
+                  onReorderStart: (index) {
+                    HapticFeedback.mediumImpact();
+                    setState(() => _draggingIndex = index);
+                  },
+                  onReorderEnd: (_) {
+                    if (_draggingIndex != null) {
+                      setState(() => _draggingIndex = null);
+                    }
+                  },
+                  onReorder: (oldIndex, newIndex) {
+                    HapticFeedback.selectionClick();
+                    setState(() => _draggingIndex = null);
+                    widget.onReorder(oldIndex, newIndex);
+                  },
                   itemBuilder: (context, index) {
                     final page = pages[index];
                     final pageNumber = index + 1;
@@ -517,8 +604,16 @@ class _ScanBuilderTab extends StatelessWidget {
                       index: index,
                       pageNumber: pageNumber,
                       page: page,
-                      onTap: () => onOpenPage(page, pageNumber),
-                      onDelete: () => onDeletePage(page.id),
+                      canReorder: canReorder,
+                      isDragging: draggingIndex == index,
+                      onTap: () => widget.onOpenPage(page, pageNumber),
+                      onDelete: () => widget.onDeletePage(page.id),
+                      onMoveUp: canReorder && index > 0
+                          ? () => widget.onReorder(index, index - 1)
+                          : null,
+                      onMoveDown: canReorder && index < pages.length - 1
+                          ? () => widget.onReorder(index, index + 2)
+                          : null,
                     );
                   },
                 ),
@@ -536,7 +631,7 @@ class _ScanBuilderTab extends StatelessWidget {
               children: <Widget>[
                 Expanded(
                   child: FilledButton.tonalIcon(
-                    onPressed: isScanning ? null : onScanPage,
+                    onPressed: widget.isScanning ? null : widget.onScanPage,
                     icon: const Icon(Icons.add_a_photo_rounded),
                     label: const Text(
                       'Add Page',
@@ -548,7 +643,7 @@ class _ScanBuilderTab extends StatelessWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: isScanning ? null : onCreatePdf,
+                    onPressed: widget.isScanning ? null : widget.onCreatePdf,
                     icon: const Icon(Icons.picture_as_pdf_rounded),
                     label: Text(
                       'Create PDF (${pages.length})',
@@ -713,91 +808,155 @@ class _DraftPageTile extends StatelessWidget {
     required this.index,
     required this.pageNumber,
     required this.page,
+    required this.canReorder,
+    required this.isDragging,
     required this.onTap,
     required this.onDelete,
+    this.onMoveUp,
+    this.onMoveDown,
   });
 
   final int index;
   final int pageNumber;
   final ScannedPage page;
+  final bool canReorder;
+  final bool isDragging;
   final VoidCallback onTap;
   final VoidCallback onDelete;
+  final VoidCallback? onMoveUp;
+  final VoidCallback? onMoveDown;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final customActions = <CustomSemanticsAction, VoidCallback>{
+      if (onMoveUp != null)
+        const CustomSemanticsAction(label: 'Move page up'): onMoveUp!,
+      if (onMoveDown != null)
+        const CustomSemanticsAction(label: 'Move page down'): onMoveDown!,
+    };
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
+    return Semantics(
+      customSemanticsActions: customActions.isEmpty ? null : customActions,
+      child: Card(
+        margin: const EdgeInsets.only(bottom: 10),
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(
+            color: isDragging
+                ? theme.colorScheme.primary
+                : theme.colorScheme.outlineVariant.withAlpha(130),
+            width: isDragging ? 2 : 1,
+          ),
+        ),
         child: Padding(
-          padding: const EdgeInsets.all(10),
+          padding: EdgeInsets.fromLTRB(canReorder ? 6 : 12, 10, 6, 10),
           child: Row(
             children: <Widget>[
-              Semantics(
-                label: 'Reorder page $pageNumber',
-                child: ReorderableDragStartListener(
-                  index: index,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 8,
-                    ),
-                    child: Icon(
-                      Icons.drag_indicator_rounded,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: Container(
-                  width: 54,
-                  height: 72,
-                  color: theme.colorScheme.surfaceContainerHighest,
-                  child: Image.memory(
-                    page.imageBytes,
-                    fit: BoxFit.cover,
-                    semanticLabel: 'Page $pageNumber thumbnail',
-                  ),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        'Page $pageNumber',
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: theme.colorScheme.onPrimaryContainer,
-                          fontWeight: FontWeight.w700,
+              if (canReorder) ...<Widget>[
+                Semantics(
+                  label: 'Drag handle for page $pageNumber',
+                  hint: 'Drag up or down to reorder',
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.grab,
+                    child: ReorderableDragStartListener(
+                      index: index,
+                      child: SizedBox(
+                        width: 44,
+                        height: 74,
+                        child: Center(
+                          child: Container(
+                            width: 34,
+                            height: 54,
+                            decoration: BoxDecoration(
+                              color: isDragging
+                                  ? theme.colorScheme.primary.withAlpha(32)
+                                  : theme.colorScheme.surfaceContainer
+                                      .withAlpha(180),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                              Icons.drag_indicator_rounded,
+                              size: 22,
+                              color: isDragging
+                                  ? theme.colorScheme.primary
+                                  : theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '${page.width} × ${page.height} px • ${page.formattedSize}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: ReorderableDelayedDragStartListener(
+                  index: index,
+                  enabled: canReorder,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: onTap,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 2,
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Container(
+                              width: 54,
+                              height: 72,
+                              color: theme.colorScheme.surfaceContainerHighest,
+                              child: Image.memory(
+                                page.imageBytes,
+                                fit: BoxFit.cover,
+                                semanticLabel: 'Page $pageNumber thumbnail',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: theme.colorScheme.primaryContainer,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    'Page $pageNumber',
+                                    style: theme.textTheme.labelMedium?.copyWith(
+                                      color:
+                                          theme.colorScheme.onPrimaryContainer,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  '${page.width} × ${page.height} px • ${page.formattedSize}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
+                  ),
                 ),
               ),
               IconButton(
