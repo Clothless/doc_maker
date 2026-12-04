@@ -1,0 +1,5 @@
+package com.docmaker.doc_maker
+
+import io.flutter.embedding.android.FlutterActivity
+
+class MainActivity: FlutterActivity()
