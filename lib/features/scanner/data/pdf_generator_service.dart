@@ -13,7 +13,8 @@ class PdfGeneratorService {
 
   /// Encodes [pageImages] into a multi-page PDF where each image becomes one page.
   ///
-  /// Throws an [ArgumentError] if [pageImages] is empty.
+  /// Throws an [ArgumentError] if [pageImages] is empty or a [FormatException]
+  /// if any page image has empty bytes.
   Future<Uint8List> buildPdf({
     required List<Uint8List> pageImages,
     PdfPageLayout layout = PdfPageLayout.fitImage,
@@ -25,6 +26,12 @@ class PdfGeneratorService {
         'pageImages',
         'At least one page image is required to build a PDF.',
       );
+    }
+
+    for (var i = 0; i < pageImages.length; i++) {
+      if (pageImages[i].isEmpty) {
+        throw FormatException('Page ${i + 1} has empty image bytes.');
+      }
     }
 
     // Copy list so the background isolate operates on an immutable snapshot.
@@ -50,6 +57,7 @@ Future<Uint8List> _buildPdfInIsolate({
 }) async {
   final document = pw.Document(
     title: title,
+    author: 'DocMaker',
     creator: 'DocMaker',
   );
 

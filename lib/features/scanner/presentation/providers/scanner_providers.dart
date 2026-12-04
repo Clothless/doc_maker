@@ -3,12 +3,34 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:smart_doc_scanner/smart_doc_scanner.dart';
 
+import '../../../../app/theme.dart';
 import '../../data/pdf_generator_service.dart';
+import '../../data/pdf_share_service.dart';
 import '../../data/pdf_storage_repository.dart';
 import '../../domain/pdf_page_layout.dart';
 import '../../domain/saved_pdf_document.dart';
 import '../../domain/scanned_page.dart';
-import '../../domain/scanner_preferences.dart';
+
+/// Fixed auto-detect + auto-crop scanner configuration used across the app.
+ScannerConfig buildAutoScannerConfig() {
+  return const ScannerConfig.directDocument(
+    documentType: DocumentType.auto,
+    autoCrop: true,
+    enableAutoCapture: true,
+    defaultFilter: ScanFilterType.enhanced,
+    accentColor: DocMakerColors.laserMint,
+    frameColor: DocMakerColors.laserMint,
+    showFrameCornerDots: true,
+    labels: ScannerLabels(
+      searching: 'Point camera at a page',
+      moveCloser: 'Move closer to the page',
+      tooDark: 'Low light — tap flash if needed',
+      holdStillBlur: 'Hold steady to focus',
+      holdSteady: 'Scanning automatically...',
+      capturing: 'Page captured!',
+    ),
+  );
+}
 
 /// Provides the [PdfGeneratorService] singleton.
 final pdfGeneratorServiceProvider = Provider<PdfGeneratorService>((ref) {
@@ -20,42 +42,10 @@ final pdfStorageRepositoryProvider = Provider<PdfStorageRepository>((ref) {
   return LocalPdfStorageRepository();
 });
 
-/// Manages user-configurable scanner defaults (preset, filter, auto-crop, etc.).
-final scannerPreferencesProvider =
-    NotifierProvider<ScannerPreferencesNotifier, ScannerPreferences>(
-  ScannerPreferencesNotifier.new,
-);
-
-/// State notifier for [ScannerPreferences].
-class ScannerPreferencesNotifier extends Notifier<ScannerPreferences> {
-  @override
-  ScannerPreferences build() => const ScannerPreferences();
-
-  /// Updates the active [DocumentType].
-  void setDocumentType(DocumentType type) {
-    state = state.copyWith(documentType: type);
-  }
-
-  /// Updates the default [ScanFilterType].
-  void setDefaultFilter(ScanFilterType filter) {
-    state = state.copyWith(defaultFilter: filter);
-  }
-
-  /// Toggles automatic perspective cropping.
-  void setAutoCrop(bool enabled) {
-    state = state.copyWith(autoCrop: enabled);
-  }
-
-  /// Toggles steady-state auto-shutter.
-  void setEnableAutoCapture(bool enabled) {
-    state = state.copyWith(enableAutoCapture: enabled);
-  }
-
-  /// Toggles whether each shot opens the interactive 4-point crop & filter UI.
-  void setInteractiveMode(bool enabled) {
-    state = state.copyWith(interactiveMode: enabled);
-  }
-}
+/// Provides the [PdfShareService] implementation.
+final pdfShareServiceProvider = Provider<PdfShareService>((ref) {
+  return const PlatformPdfShareService();
+});
 
 /// Holds the ordered list of scanned pages in the current draft document.
 final draftPagesProvider =
@@ -77,7 +67,7 @@ class DraftPagesNotifier extends Notifier<List<ScannedPage>> {
     state = <ScannedPage>[...state, page];
   }
 
-  /// Replaces an existing page after re-cropping or changing its filter.
+  /// Replaces an existing page after retaking it with the camera.
   void updatePage(String id, ScannedDocument updatedDocument) {
     state = <ScannedPage>[
       for (final page in state)
@@ -97,7 +87,9 @@ class DraftPagesNotifier extends Notifier<List<ScannedPage>> {
     if (oldIndex < targetIndex) {
       targetIndex -= 1;
     }
-    if (targetIndex < 0 || targetIndex >= state.length || oldIndex == targetIndex) {
+    if (targetIndex < 0 ||
+        targetIndex >= state.length ||
+        oldIndex == targetIndex) {
       return;
     }
 
