@@ -425,10 +425,10 @@ packages:
     dependency: "direct main"
     description:
       name: smart_doc_scanner
-      sha256: a0b3069e8d55ff45851c5668e48bb5bb5cfd9bdeccff76a35247f01b5215a6b6
+      sha256: d542ef4ed2fc4db8b20513e73cddbe5b6643000328223a50acb09a1db7920b75
       url: "https://pub.dev"
     source: hosted
-    version: "0.1.0"
+    version: "0.1.1"
   source_span:
     dependency: transitive
     description:
