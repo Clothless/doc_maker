@@ -146,25 +146,18 @@ class _CreatePdfSheetState extends ConsumerState<CreatePdfSheet> {
                 ),
               ),
               const SizedBox(height: 8),
-              SegmentedButton<PdfPageLayout>(
-                segments: PdfPageLayout.values
-                    .map(
-                      (layout) => ButtonSegment<PdfPageLayout>(
-                        value: layout,
-                        label: Text(
-                          layout.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    )
-                    .toList(),
-                selected: <PdfPageLayout>{_layout},
-                onSelectionChanged: _isGenerating
-                    ? null
-                    : (selection) {
-                        setState(() => _layout = selection.first);
-                      },
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: PdfPageLayout.values.map((layout) {
+                  return ChoiceChip(
+                    label: Text(layout.label),
+                    selected: _layout == layout,
+                    onSelected: _isGenerating
+                        ? null
+                        : (_) => setState(() => _layout = layout),
+                  );
+                }).toList(),
               ),
               const SizedBox(height: 8),
               Text(

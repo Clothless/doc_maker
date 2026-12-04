@@ -579,18 +579,26 @@ class _EmptyDraftView extends StatelessWidget {
     final theme = Theme.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
+        final isCompact = constraints.maxHeight < 420;
+        final logoSize = isCompact ? 60.0 : 80.0;
+        final verticalGap = isCompact ? 12.0 : 20.0;
+
         return SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+          padding: EdgeInsets.symmetric(
+            horizontal: 24,
+            vertical: isCompact ? 14 : 20,
+          ),
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              minHeight: (constraints.maxHeight - 40).clamp(0.0, double.infinity),
+              minHeight: (constraints.maxHeight - (isCompact ? 28 : 40))
+                  .clamp(0.0, double.infinity),
               minWidth: double.infinity,
             ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: <Widget>[
-                const DocMakerLogo(size: 80, borderRadius: 22),
-                const SizedBox(height: 20),
+                DocMakerLogo(size: logoSize, borderRadius: isCompact ? 16 : 22),
+                SizedBox(height: verticalGap),
                 Text(
                   'Turn pages into a PDF',
                   textAlign: TextAlign.center,
@@ -606,7 +614,7 @@ class _EmptyDraftView extends StatelessWidget {
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
-                const SizedBox(height: 18),
+                SizedBox(height: isCompact ? 12 : 18),
                 const Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -626,7 +634,7 @@ class _EmptyDraftView extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 24),
+                SizedBox(height: isCompact ? 16 : 24),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 320),
                   child: SizedBox(
@@ -683,10 +691,14 @@ class _FeatureBadge extends StatelessWidget {
         children: <Widget>[
           Icon(icon, size: 15, color: theme.colorScheme.primary),
           const SizedBox(width: 6),
-          Text(
-            label,
-            style: theme.textTheme.labelMedium?.copyWith(
-              fontWeight: FontWeight.w600,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
