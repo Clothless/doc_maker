@@ -46,8 +46,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       final config = prefs.toScannerConfig(
         accentColor: Theme.of(context).colorScheme.primary,
       );
-      final launcher = widget.scanDocument ?? SmartDocScanner.scan;
-      final scanned = await launcher(context, config);
+      final customScanner = widget.scanDocument;
+      final scanFuture = customScanner != null
+          ? customScanner(context, config)
+          : SmartDocScanner.scan(context, config: config);
+      final scanned = await scanFuture;
 
       if (!mounted) return;
       if (scanned != null) {
