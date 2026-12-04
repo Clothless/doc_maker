@@ -76,6 +76,13 @@ void main() {
     );
   });
 
+  test('throws FormatException when any page image has empty bytes', () async {
+    await expectLater(
+      () => service.buildPdf(pageImages: <Uint8List>[Uint8List(0)]),
+      throwsFormatException,
+    );
+  });
+
   test('builds a single-page PDF with valid header and page count', () async {
     final page1 = createTestPng(width: 40, height: 60);
 

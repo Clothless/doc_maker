@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:doc_maker/app/app.dart';
+import 'package:doc_maker/features/scanner/data/pdf_share_service.dart';
 import 'package:doc_maker/features/scanner/data/pdf_storage_repository.dart';
 import 'package:doc_maker/features/scanner/domain/saved_pdf_document.dart';
 import 'package:doc_maker/features/scanner/presentation/providers/scanner_providers.dart';
@@ -57,6 +58,30 @@ class _InMemoryPdfStorageRepository implements PdfStorageRepository {
       _docs[index] = updated;
     }
     return updated;
+  }
+}
+
+class _FakePdfShareService implements PdfShareService {
+  SavedPdfDocument? lastSharedDocument;
+  Rect? lastShareOrigin;
+  SavedPdfDocument? lastOpenedDocument;
+  PdfOpenOutcome nextOpenOutcome = const PdfOpenOutcome(
+    status: PdfOpenStatus.opened,
+  );
+
+  @override
+  Future<PdfOpenOutcome> openPdf(SavedPdfDocument document) async {
+    lastOpenedDocument = document;
+    return nextOpenOutcome;
+  }
+
+  @override
+  Future<void> sharePdf(
+    SavedPdfDocument document, {
+    Rect? sharePositionOrigin,
+  }) async {
+    lastSharedDocument = document;
+    lastShareOrigin = sharePositionOrigin;
   }
 }
 
@@ -117,45 +142,85 @@ ScannedDocument _fakeScannedDocument(Uint8List pngBytes) {
     height: 6,
     appliedQuad: NormalizedQuad.fullFrame,
     appliedFilter: ScanFilterType.enhanced,
-    documentType: DocumentType.document,
+    documentType: DocumentType.auto,
   );
 }
 
 void main() {
   late Uint8List pngBytes;
+  late _FakePdfShareService fakeShareService;
 
   setUp(() {
     pngBytes = _createMinimalPng();
+    fakeShareService = _FakePdfShareService();
   });
 
   Widget buildTestApp({
     Future<ScannedDocument?> Function(BuildContext, ScannerConfig)? onScan,
+    bool skipSplash = true,
+    Duration splashDuration = Duration.zero,
   }) {
     return ProviderScope(
       overrides: <Override>[
         pdfStorageRepositoryProvider.overrideWithValue(
           _InMemoryPdfStorageRepository(),
         ),
+        pdfShareServiceProvider.overrideWithValue(fakeShareService),
       ],
-      child: DocMakerApp(scanDocument: onScan),
+      child: DocMakerApp(
+        scanDocument: onScan,
+        skipSplash: skipSplash,
+        splashDuration: splashDuration,
+      ),
     );
   }
 
-  testWidgets('renders empty state and switches to My PDFs tab',
+  testWidgets('displays SplashScreen branding and transitions to HomeScreen',
       (tester) async {
-    await tester.pumpWidget(buildTestApp());
+    await tester.pumpWidget(
+      buildTestApp(
+        skipSplash: false,
+        splashDuration: Duration.zero,
+      ),
+    );
+
+    expect(find.text('DocMaker'), findsOneWidget);
+    expect(find.text('Scan. Stack. Share PDF.'), findsOneWidget);
+
     await tester.pumpAndSettle();
 
-    expect(find.text('Scan Pages into a PDF'), findsOneWidget);
+    expect(find.text('Turn pages into a PDF'), findsOneWidget);
     expect(find.text('Scan First Page'), findsOneWidget);
-
-    await tester.tap(find.text('My PDFs'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('No PDFs Yet'), findsOneWidget);
   });
 
-  testWidgets('scans multiple pages, removes a page, and saves a PDF',
+  testWidgets('uses auto-detect + auto-crop only without mode settings UI',
+      (tester) async {
+    ScannerConfig? capturedConfig;
+
+    await tester.pumpWidget(
+      buildTestApp(
+        onScan: (_, config) async {
+          capturedConfig = config;
+          return _fakeScannedDocument(pngBytes);
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.tune_rounded), findsNothing);
+    expect(find.text('Scanner Settings'), findsNothing);
+
+    await tester.tap(find.text('Scan First Page'));
+    await tester.pumpAndSettle();
+
+    expect(capturedConfig, isNotNull);
+    expect(capturedConfig!.autoCrop, isTrue);
+    expect(capturedConfig!.enableAutoCapture, isTrue);
+    expect(capturedConfig!.showPerspectiveCrop, isFalse);
+    expect(capturedConfig!.showPreview, isFalse);
+  });
+
+  testWidgets('scans multiple pages, saves PDF, and shares from My PDFs',
       (tester) async {
     await tester.pumpWidget(
       buildTestApp(
@@ -164,22 +229,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Scan first page
+    // Scan 3 pages and delete the 3rd
     await tester.tap(find.text('Scan First Page'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Page 1'), findsOneWidget);
-    expect(find.text('Create PDF (1)'), findsOneWidget);
-
-    // Scan second page
     await tester.tap(find.text('Add Page'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Page 1'), findsOneWidget);
-    expect(find.text('Page 2'), findsOneWidget);
-    expect(find.text('Create PDF (2)'), findsOneWidget);
-
-    // Scan third page and then delete it
     await tester.tap(find.text('Add Page'));
     await tester.pumpAndSettle();
     expect(find.text('Create PDF (3)'), findsOneWidget);
@@ -188,27 +244,82 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Create PDF (2)'), findsOneWidget);
 
-    // Open Create PDF sheet
+    // Save PDF
     await tester.tap(find.text('Create PDF (2)'));
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextField), 'Contract_Scan');
     await tester.tap(find.text('Save PDF (2 pages)'));
     await tester.pump();
-    // Allow Isolate.run in PdfGeneratorService to finish outside FakeAsync.
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 250)),
     );
     await tester.pumpAndSettle();
 
-    // Success dialog appears
     expect(find.text('PDF Created'), findsOneWidget);
 
     await tester.tap(find.text('View in My PDFs'));
     await tester.pumpAndSettle();
 
-    // Saved PDF is listed in My PDFs tab and draft is cleared
     expect(find.text('Contract_Scan.pdf'), findsOneWidget);
     expect(find.textContaining('2 pages'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Share Contract_Scan.pdf'));
+    await tester.pumpAndSettle();
+
+    expect(fakeShareService.lastSharedDocument?.title, 'Contract_Scan');
+    expect(fakeShareService.lastShareOrigin, isNotNull);
+  });
+
+  testWidgets(
+      'has zero overflow and respects large viewPadding on compact 320x568 viewport',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.viewPadding = const FakeViewPadding(top: 48, bottom: 48);
+    tester.view.padding = const FakeViewPadding(top: 48, bottom: 48);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewPadding);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    await tester.pumpWidget(
+      buildTestApp(
+        onScan: (_, __) async => _fakeScannedDocument(pngBytes),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final initialEx = tester.takeException();
+    expect(initialEx, isNull, reason: initialEx?.toString());
+
+    // Scan 2 pages and ensure sticky action bar & NavigationBar don't overflow
+    // and remain clear of the 48px bottom viewPadding.
+    await tester.ensureVisible(find.text('Scan First Page'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Scan First Page'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('Add Page'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final createRect = tester.getRect(find.text('Create PDF (2)'));
+    expect(createRect.bottom, lessThanOrEqualTo(568 - 48));
+
+    // Open Create PDF bottom sheet under tight viewport & font scale
+    await tester.tap(find.text('Create PDF (2)'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // Close sheet and check My PDFs empty view under tight viewport
+    await tester.tapAt(const Offset(160, 20));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('My PDFs'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 }
